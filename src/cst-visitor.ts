@@ -1,8 +1,4 @@
 import compact from "lodash-es/compact.js";
-import dayjs, { type OpUnitType } from "dayjs";
-import customParseFormat from "dayjs/plugin/customParseFormat.js";
-import timezonePlugin from "dayjs/plugin/timezone.js";
-import utc from "dayjs/plugin/utc.js";
 import pickBy from "lodash-es/pickBy.js";
 import setWith from "lodash-es/setWith.js";
 
@@ -34,10 +30,6 @@ import {
   UnsupportedSyntaxError,
 } from "./errors/index.js";
 
-dayjs.extend(utc);
-dayjs.extend(timezonePlugin);
-dayjs.extend(customParseFormat);
-
 function filterNull<T>(values: (T | null)[]): T[] {
   return values.filter((value): value is T => value !== null);
 }
@@ -48,26 +40,16 @@ function throwUnsupportedSyntax(field: string, value: string): never {
 
 const calendarOffsetPattern = /^([+-]?\d+)\s*([dwMy])$/;
 const timeOffsetPattern = /^([+-]?\d+)\s*([smh])$/;
-const timezoneSuffixPattern = /(?:[zZ]|[+-]\d{2}(?::?\d{2})?)$/;
-const dateTimePrefixPattern = /^(\d{4}-\d{2}-\d{2})(?=[Tt\s])/;
-const isoLikeDatePattern = /^\d{4}(?:-\d+(?:-\d+)?)?(?:[Tt\s].*)?$/;
+const timestampPattern =
+  /^(\d{4}-\d{2}-\d{2})(?:[Tt]|\s+)((?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?)([zZ]|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?$/;
 
 type DateBoundary = "start" | "end";
 
 interface ValueContext {
   type?: FieldOptions["type"];
   dateBoundary?: DateBoundary;
+  array?: boolean;
 }
-
-const dateOnlyFormats = [
-  { pattern: /^\d{4}$/, format: "YYYY", boundaryUnit: "year" },
-  { pattern: /^\d{4}-\d{2}$/, format: "YYYY-MM", boundaryUnit: "month" },
-  {
-    pattern: /^\d{4}-\d{2}-\d{2}$/,
-    format: "YYYY-MM-DD",
-    boundaryUnit: "day",
-  },
-] as const;
 
 function getUnquotedValue(value: string): string {
   if (
@@ -81,10 +63,6 @@ function getUnquotedValue(value: string): string {
   return value;
 }
 
-function getValidDate(date: Date): Date | undefined {
-  return Number.isNaN(date.getTime()) ? undefined : date;
-}
-
 function getValueContext(
   context?: FieldOptions["type"] | ValueContext,
 ): ValueContext {
@@ -95,150 +73,43 @@ function getValueContext(
   return context ?? {};
 }
 
-function hasExplicitTimezone(value: string): boolean {
-  const suffix = timezoneSuffixPattern.exec(value);
-  if (suffix === null) {
-    return false;
-  }
-
-  // Separate the bounded suffix from the separator search to avoid rescanning
-  // the remaining input for every whitespace character.
-  const separatorIndex = value.search(/[Tt\s]/);
-  return separatorIndex !== -1 && separatorIndex < suffix.index;
-}
-
-function getDateOnlyFormat(value: string):
-  | {
-      format: string;
-      boundaryUnit: OpUnitType;
-    }
-  | undefined {
-  return dateOnlyFormats.find(({ pattern }) => pattern.test(value));
-}
-
-function applyDateBoundary<T extends dayjs.Dayjs>(
-  date: T,
-  unit: OpUnitType,
-  boundary?: DateBoundary,
-): T {
-  if (typeof boundary === "undefined") {
-    return date;
-  }
-
-  return (boundary === "start" ? date.startOf(unit) : date.endOf(unit)) as T;
-}
-
-function parseDateOnlyValue(
-  value: string,
-  format: string,
-  timezone?: string,
-  boundary?: DateBoundary,
-  boundaryUnit: OpUnitType = "day",
-): Date | undefined {
-  const date = timezone
-    ? dayjs.utc(value, format, true)
-    : dayjs(value, format, true);
-  if (!date.isValid()) {
-    return;
-  }
-  // Compute the boundary before resolving its timezone. Applying startOf
-  // or endOf to a zoned Day.js value can pick up the host's DST transition.
-  const wallTime = applyDateBoundary(date, boundaryUnit, boundary);
-  return timezone
-    ? dayjs.tz(wallTime.format("YYYY-MM-DDTHH:mm:ss.SSS"), timezone).toDate()
-    : wallTime.toDate();
-}
-
-function parseDateTimeValue(
-  value: string,
-  timezone?: string,
-): Date | undefined {
-  const datePrefix = dateTimePrefixPattern.exec(value)?.[1];
-  if (
-    typeof datePrefix === "undefined" ||
-    !dayjs.utc(datePrefix, "YYYY-MM-DD", true).isValid()
-  ) {
-    return;
-  }
-
-  const nativeDate = new Date(value);
-  if (Number.isNaN(nativeDate.getTime())) {
-    return;
-  }
-
-  if (timezone && !hasExplicitTimezone(value)) {
-    return getValidDate(dayjs.tz(value, timezone).toDate());
-  }
-
-  return nativeDate;
-}
-
 function parseCalendarDate(text: string): string | undefined {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return;
-  const date = getValidDate(new Date(text));
-  return date?.toISOString().startsWith(text) ? text : undefined;
+  const date = new Date(text);
+  return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(text)
+    ? text
+    : undefined;
+}
+
+interface CalendarRange {
+  $gte: string;
+  $lte: string;
 }
 
 function parseDateTimeSearch(
-  value: string,
-  timezone?: string,
+  text: string,
   boundary?: DateBoundary,
-): Date | undefined {
-  const unquotedValue = getUnquotedValue(value).trim();
-
-  const dateOnlyFormat = getDateOnlyFormat(unquotedValue);
-  if (typeof dateOnlyFormat !== "undefined") {
-    return parseDateOnlyValue(
-      unquotedValue,
-      dateOnlyFormat.format,
-      timezone,
-      boundary,
-      dateOnlyFormat.boundaryUnit,
-    );
+): string | CalendarRange | undefined {
+  // Only partial dates need expansion. The executor resolves local days and instants.
+  if (/^\d{4}(-(?:0[1-9]|1[0-2]))?$/.test(text)) {
+    const year = text.length === 4;
+    const start = text + (year ? "-01-01" : "-01");
+    if (boundary === "start") return start;
+    const last = new Date(start);
+    last.setUTCMonth(last.getUTCMonth() + (year ? 12 : 1), 0);
+    const end = last.toISOString().slice(0, 10);
+    return boundary === "end" ? end : { $gte: start, $lte: end };
   }
 
-  if (dateTimePrefixPattern.test(unquotedValue)) {
-    return parseDateTimeValue(unquotedValue, timezone);
-  }
-
-  if (isoLikeDatePattern.test(unquotedValue)) {
-    return;
-  }
-
-  return getValidDate(new Date(unquotedValue));
-}
-
-function parseDateRangeValue(
-  value: string,
-  timezone?: string,
-): { $gte: Date; $lte: Date } | undefined {
-  const unquotedValue = getUnquotedValue(value).trim();
-
-  const dateOnlyFormat = getDateOnlyFormat(unquotedValue);
-  if (typeof dateOnlyFormat === "undefined") {
-    return;
-  }
-
-  const start = parseDateOnlyValue(
-    unquotedValue,
-    dateOnlyFormat.format,
-    timezone,
-    "start",
-    dateOnlyFormat.boundaryUnit,
-  );
-  const end = parseDateOnlyValue(
-    unquotedValue,
-    dateOnlyFormat.format,
-    timezone,
-    "end",
-    dateOnlyFormat.boundaryUnit,
-  );
-
-  if (typeof start === "undefined" || typeof end === "undefined") {
-    return;
-  }
-
-  return { $gte: start, $lte: end };
+  const match = timestampPattern.exec(text);
+  if (!match) return parseCalendarDate(text);
+  const [, date, time, offset = ""] = match;
+  if (!parseCalendarDate(date)) return;
+  const zone =
+    offset.length === 5
+      ? offset.slice(0, 3) + ":" + offset.slice(3)
+      : offset.toUpperCase();
+  return date + "T" + time + zone;
 }
 
 function getDateBoundaryForComparison(
@@ -453,7 +324,7 @@ export class SearchSyntaxCstVisitor<T>
     const filters = compact(
       Object.entries(searchableFields).map(
         ([field, fieldOptions]): Filter<T> | undefined => {
-          const value = this.visit(ctx.value, fieldOptions.type);
+          const value = this.visit(ctx.value, fieldOptions);
 
           if (typeof value !== "undefined") {
             if (fieldOptions.array === true) {
@@ -515,53 +386,8 @@ export class SearchSyntaxCstVisitor<T>
     const field = this.visit(children.field);
     const fieldOptions = this.options?.fields?.[field];
 
-    if (fieldOptions?.type === "datetime" && fieldOptions.array !== true) {
-      const rawValues = children.value.map(
-        (item) => item.children.Value[0].image,
-      );
-      const filters = children.value.map((item): Filter<T> | undefined => {
-        const token = item.children.Value[0];
-        const rawValue = token.image;
-
-        if (token.tokenType.name === "Null") {
-          return setWith({}, field, null);
-        }
-
-        const rangeValue = parseDateRangeValue(
-          rawValue,
-          this.options?.timezone,
-        );
-
-        if (typeof rangeValue !== "undefined") {
-          return setWith({}, field, rangeValue);
-        }
-
-        const dateValue = parseDateTimeSearch(rawValue, this.options?.timezone);
-        if (typeof dateValue === "undefined") {
-          return;
-        }
-
-        return setWith({}, field, dateValue);
-      });
-
-      const invalidValueIndex = filters.findIndex(
-        (filter) => typeof filter === "undefined",
-      );
-      if (invalidValueIndex >= 0) {
-        throwUnsupportedSyntax(field, rawValues[invalidValueIndex]);
-      }
-
-      if (filters.length === 1) {
-        return filters[0];
-      }
-
-      return { $or: filters as Array<Filter<T>> };
-    }
-
     // AT_LEAST_ONE_SEP in parser guarantees at least one value
-    const values = children.value.map((item) =>
-      this.visit(item, fieldOptions?.type),
-    );
+    const values = children.value.map((item) => this.visit(item, fieldOptions));
     const value = values[0];
 
     const invalidValueIndex = values.findIndex(
@@ -579,6 +405,9 @@ export class SearchSyntaxCstVisitor<T>
     }
 
     if (values.length > 1) {
+      if (fieldOptions?.type === "datetime") {
+        return { $or: values.map((item) => setWith({}, field, item)) };
+      }
       return setWith({}, field, { $in: values });
     }
 
@@ -669,10 +498,10 @@ export class SearchSyntaxCstVisitor<T>
   value(
     children: ValueCstChildren,
     context?: FieldOptions["type"] | ValueContext,
-  ): string | number | boolean | Date | null | undefined {
+  ): string | number | boolean | CalendarRange | null | undefined {
     // Parser grammar guarantees at least one Value token
     const item = children.Value[0];
-    const { type, dateBoundary } = getValueContext(context);
+    const { type, dateBoundary, array } = getValueContext(context);
 
     if (item.tokenType.name === "Null") {
       return null;
@@ -705,11 +534,7 @@ export class SearchSyntaxCstVisitor<T>
           }
           return type === "date"
             ? parseCalendarDate(text)
-            : parseDateTimeSearch(
-                item.image,
-                this.options?.timezone,
-                dateBoundary,
-              );
+            : parseDateTimeSearch(text, array ? "start" : dateBoundary);
         }
       }
     }
@@ -722,7 +547,7 @@ export class SearchSyntaxCstVisitor<T>
       case "Number":
         return Number(item.image);
       case "Date":
-        return parseDateTimeSearch(item.image, this.options?.timezone);
+        return parseDateTimeSearch(item.image, "start");
       case "QuotedString":
         return item.image.slice(1, -1);
       default:

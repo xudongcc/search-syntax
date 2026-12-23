@@ -24,3 +24,9 @@ void deadlines;
 
 const relative: Filter<{ created: Date }> = { created: { $gte: "-7d" } };
 void relative;
+
+const timestamp: Filter<{ created: Date }> = { created: "2028-02-29" };
+void timestamp;
+
+// @ts-expect-error Timezone selection belongs to the executor.
+parse("created:2028-02", { timezone: "UTC" });

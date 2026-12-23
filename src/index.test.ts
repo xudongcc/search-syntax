@@ -257,36 +257,14 @@ describe("Automatic Type Recognition", () => {
     });
   });
 
-  describe("Date", () => {
-    it("should parse date (YYYY-MM-DD)", () => {
-      expect(parse("date:2022-01-01")).toEqual({
-        date: new Date(2022, 0, 1),
-      } satisfies Filter<{ date: Date }>);
-    });
-
-    it("should parse date with time", () => {
-      expect(parse("date:2022-01-01T12:34:56")).toEqual({
-        date: new Date(2022, 0, 1, 12, 34, 56),
-      } satisfies Filter<{ date: Date }>);
-    });
-
-    it("should parse date with timezone", () => {
-      expect(parse("date:2022-01-01T12:34:56+08:00")).toEqual({
-        date: new Date("2022-01-01T12:34:56+08:00"),
-      } satisfies Filter<{ date: Date }>);
-    });
-
-    it("should parse date with Z timezone", () => {
-      expect(parse("date:2022-01-01T12:34:56Z")).toEqual({
-        date: new Date("2022-01-01T12:34:56Z"),
-      } satisfies Filter<{ date: Date }>);
-    });
-
-    it("should parse ISO strings with milliseconds", () => {
-      expect(parse("date:2022-01-01T12:34:56.789Z")).toEqual({
-        date: new Date("2022-01-01T12:34:56.789Z"),
-      } satisfies Filter<{ date: Date }>);
-    });
+  it.each([
+    "2022-01-01",
+    "2022-01-01T12:34:56",
+    "2022-01-01T12:34:56+08:00",
+    "2022-01-01T12:34:56Z",
+    "2022-01-01T12:34:56.789Z",
+  ])("keeps untyped ISO tokens as strings (%s)", (value) => {
+    expect(parse("date:" + value)).toEqual({ date: value });
   });
 
   describe("String", () => {
@@ -386,7 +364,6 @@ describe("Type Coercion with Field Options", () => {
   describe("date type", () => {
     const options = {
       fields: { due: { type: "date" as const, searchable: true } },
-      timezone: "+05:45",
     };
 
     it("keeps calendar days as strings in equality, comparison and global searches", () => {
@@ -425,86 +402,97 @@ describe("Type Coercion with Field Options", () => {
   });
 
   describe("datetime type", () => {
+    const timestamps = {
+      fields: { created: { type: "datetime" as const, searchable: true } },
+    };
     it.each([
-      ["+05:45", "2026-03-07T18:15:00.000Z", "2026-03-08T18:14:59.999Z"],
-      ["-03:30", "2026-03-08T03:30:00.000Z", "2026-03-09T03:29:59.999Z"],
-      ["+00:10", "2026-03-07T23:50:00.000Z", "2026-03-08T23:49:59.999Z"],
-      [
-        "America/New_York",
-        "2026-03-08T05:00:00.000Z",
-        "2026-03-09T03:59:59.999Z",
-      ],
-    ])("resolves each boundary in %s", (timezone, start, end) => {
-      const options = {
-        fields: { created: { type: "datetime" as const } },
-        timezone,
-      };
-      expect(parse("created:2026-03-08", options)).toEqual({
-        created: { $gte: new Date(start), $lte: new Date(end) },
+      "2024-01-15",
+      "2024-01-15T12:00",
+      "2024-01-15T12:00:00",
+      "2024-01-15T12:00:00.123456Z",
+      "2024-01-15T12:00:00.123456+05:45",
+    ])(
+      "preserves %s without applying a timezone or losing precision",
+      (value) => {
+        expect(parse("created:" + value, timestamps)).toEqual({
+          created: value,
+        } satisfies Filter<{ created: Date }>);
+        expect(parse('created:>="' + value + '"', timestamps)).toEqual({
+          created: { $gte: value },
+        });
+        expect(parse('"' + value + '"', timestamps)).toEqual({
+          created: value,
+        });
+      },
+    );
+
+    it.each([
+      ["2024", "2024-01-01", "2024-12-31"],
+      ["2024-02", "2024-02-01", "2024-02-29"],
+      ["2100-02", "2100-02-01", "2100-02-28"],
+      ["0099-12", "0099-12-01", "0099-12-31"],
+    ])("expands %s into inclusive calendar dates", (value, start, end) => {
+      const expected = { created: { $gte: start, $lte: end } };
+      expect(parse("created:" + value, timestamps)).toEqual(expected);
+      expect(parse(value, timestamps)).toEqual(expected);
+      for (const [op, key, day] of [
+        [">=", "$gte", start],
+        ["<", "$lt", start],
+        [">", "$gt", end],
+        ["<=", "$lte", end],
+      ]) {
+        expect(parse("created:" + op + value, timestamps)).toEqual({
+          created: { [key]: day },
+        });
+      }
+    });
+
+    it("normalizes compact offsets without shifting the local time", () => {
+      expect(
+        parse('created:"2024-02-29 12:34:56.123456-0230"', timestamps),
+      ).toEqual({ created: "2024-02-29T12:34:56.123456-02:30" });
+    });
+
+    it("keeps array membership operands scalar", () => {
+      expect(
+        parse("created:2024-02,2024-03-01T00:00:00Z", {
+          fields: { created: { type: "datetime", array: true } },
+        }),
+      ).toEqual({
+        created: { $contains: ["2024-02-01", "2024-03-01T00:00:00Z"] },
       });
     });
 
-    it("should coerce valid date string", () => {
-      const result = parse("created:2024-01-15", {
-        fields: { created: { type: "datetime" } },
-      });
-      expect(result).toEqual({
-        created: {
-          $gte: new Date(2024, 0, 15),
-          $lte: new Date(2024, 0, 15, 23, 59, 59, 999),
-        },
-      } satisfies Filter<{ created: Date }>);
-    });
-
-    it("should coerce year and month precision date strings", () => {
+    it("keeps null, calendar periods and instants in lists", () => {
+      expect(parse("created:null", timestamps)).toEqual({ created: null });
       expect(
-        parse("created:2024", {
-          fields: { created: { type: "datetime" } },
-        }),
-      ).toEqual({
-        created: {
-          $gte: new Date(2024, 0, 1),
-          $lte: new Date(2024, 11, 31, 23, 59, 59, 999),
-        },
-      } satisfies Filter<{ created: Date }>);
-
-      expect(
-        parse("created:2024-01", {
-          fields: { created: { type: "datetime" } },
-        }),
-      ).toEqual({
-        created: {
-          $gte: new Date(2024, 0, 1),
-          $lte: new Date(2024, 0, 31, 23, 59, 59, 999),
-        },
-      } satisfies Filter<{ created: Date }>);
-    });
-
-    it("should preserve null equality for datetime fields", () => {
-      expect(
-        parse("created:null", {
-          fields: { created: { type: "datetime" } },
-        }),
-      ).toEqual({
-        created: null,
-      } satisfies Filter<{ created: Date | null }>);
-
-      expect(
-        parse("created:null,2024", {
-          fields: { created: { type: "datetime" } },
-          timezone: "UTC",
-        }),
+        parse(
+          "created:null,2024-02,2024-03-01,2024-04-01T12:00:00Z",
+          timestamps,
+        ),
       ).toEqual({
         $or: [
           { created: null },
-          {
-            created: {
-              $gte: new Date("2024-01-01T00:00:00.000Z"),
-              $lte: new Date("2024-12-31T23:59:59.999Z"),
-            },
-          },
+          { created: { $gte: "2024-02-01", $lte: "2024-02-29" } },
+          { created: "2024-03-01" },
+          { created: "2024-04-01T12:00:00Z" },
         ],
-      } satisfies Filter<{ created: Date | null }>);
+      });
+      expectUnsupportedSyntax(() =>
+        parse("created:2024-02,2025-02-29", timestamps),
+      );
+    });
+
+    it.each([
+      "2024-01-15T24:30",
+      "2024-01-15T10:60",
+      "2024-01-15T00:00:60",
+      "2024-01-15T10:00+24:00",
+      "2023-02-29T10:00:00Z",
+    ])("rejects invalid timestamp %s", (value) => {
+      expectUnsupportedSyntax(() =>
+        parse('created:"' + value + '"', timestamps),
+      );
     });
 
     it("should reject invalid date", () => {
@@ -558,115 +546,9 @@ describe("Type Coercion with Field Options", () => {
       expectUnsupportedSyntax(() => parse("created:2024-01-001", options));
     });
 
-    it("should parse date-only strings in the configured timezone", () => {
-      const result = parse("created:2024-01-15", {
-        fields: { created: { type: "datetime" } },
-        timezone: "America/New_York",
-      });
-
-      expect(result).toEqual({
-        created: {
-          $gte: new Date("2024-01-15T05:00:00.000Z"),
-          $lte: new Date("2024-01-16T04:59:59.999Z"),
-        },
-      } satisfies Filter<{ created: Date }>);
-    });
-
-    it("should parse year and month precision dates in the configured timezone", () => {
-      expect(
-        parse("created:2024", {
-          fields: { created: { type: "datetime" } },
-          timezone: "America/New_York",
-        }),
-      ).toEqual({
-        created: {
-          $gte: new Date("2024-01-01T05:00:00.000Z"),
-          $lte: new Date("2025-01-01T04:59:59.999Z"),
-        },
-      } satisfies Filter<{ created: Date }>);
-
-      expect(
-        parse("created:2024-01", {
-          fields: { created: { type: "datetime" } },
-          timezone: "America/New_York",
-        }),
-      ).toEqual({
-        created: {
-          $gte: new Date("2024-01-01T05:00:00.000Z"),
-          $lte: new Date("2024-02-01T04:59:59.999Z"),
-        },
-      } satisfies Filter<{ created: Date }>);
-    });
-
-    it("should use OR ranges for multiple date values instead of $in", () => {
-      expect(
-        parse("created:2024-01,2024-02", {
-          fields: { created: { type: "datetime" } },
-          timezone: "UTC",
-        }),
-      ).toEqual({
-        $or: [
-          {
-            created: {
-              $gte: new Date("2024-01-01T00:00:00.000Z"),
-              $lte: new Date("2024-01-31T23:59:59.999Z"),
-            },
-          },
-          {
-            created: {
-              $gte: new Date("2024-02-01T00:00:00.000Z"),
-              $lte: new Date("2024-02-29T23:59:59.999Z"),
-            },
-          },
-        ],
-      } satisfies Filter<{ created: Date }>);
-    });
-
-    it("should parse local datetimes in the configured timezone", () => {
-      const result = parse("created:2024-01-15T12:00:00", {
-        fields: { created: { type: "datetime" } },
-        timezone: "America/New_York",
-      });
-
-      expect(result).toEqual({
-        created: new Date("2024-01-15T17:00:00.000Z"),
-      } satisfies Filter<{ created: Date }>);
-    });
-
-    it("should keep explicit datetime offsets when timezone is configured", () => {
-      const result = parse("created:2024-01-15T12:00:00+08:00", {
-        fields: { created: { type: "datetime" } },
-        timezone: "America/New_York",
-      });
-
-      expect(result).toEqual({
-        created: new Date("2024-01-15T04:00:00.000Z"),
-      } satisfies Filter<{ created: Date }>);
-    });
-
-    it("should coerce ISO strings with milliseconds", () => {
-      expect(
-        parse("created:2024-01-15T12:00:00.123Z", {
-          fields: { created: { type: "datetime" } },
-        }),
-      ).toEqual({
-        created: new Date("2024-01-15T12:00:00.123Z"),
-      } satisfies Filter<{ created: Date }>);
-
-      expect(
-        parse("created:2024-01-15T12:00:00.123+08:00", {
-          fields: { created: { type: "datetime" } },
-          timezone: "America/New_York",
-        }),
-      ).toEqual({
-        created: new Date("2024-01-15T04:00:00.123Z"),
-      } satisfies Filter<{ created: Date }>);
-    });
-
     it("should reject direct relative date values", () => {
       const options = {
         fields: { created: { type: "datetime" as const } },
-        timezone: "UTC",
       };
 
       expectUnsupportedSyntax(() => parse("created:1h", options));
@@ -701,7 +583,6 @@ describe("Type Coercion with Field Options", () => {
           expect(
             parse("created:" + op + offset, {
               fields,
-              timezone: "America/New_York",
             }),
           ).toEqual({
             created: { [key]: offset },
@@ -709,29 +590,6 @@ describe("Type Coercion with Field Options", () => {
         }
       },
     );
-
-    it("should snap date-only comparisons to precision boundaries", () => {
-      const options = {
-        fields: { created: { type: "datetime" as const } },
-        timezone: "UTC",
-      };
-
-      expect(parse("created:>=2024-01", options)).toEqual({
-        created: { $gte: new Date("2024-01-01T00:00:00.000Z") },
-      } satisfies Filter<{ created: Date }>);
-
-      expect(parse("created:<=2024-01", options)).toEqual({
-        created: { $lte: new Date("2024-01-31T23:59:59.999Z") },
-      } satisfies Filter<{ created: Date }>);
-
-      expect(parse("created:>2024", options)).toEqual({
-        created: { $gt: new Date("2024-12-31T23:59:59.999Z") },
-      } satisfies Filter<{ created: Date }>);
-
-      expect(parse("created:<2024-01-15", options)).toEqual({
-        created: { $lt: new Date("2024-01-15T00:00:00.000Z") },
-      } satisfies Filter<{ created: Date }>);
-    });
 
     it("keeps relative offsets out of datetime global search", () => {
       const result = parse("-7d", {
