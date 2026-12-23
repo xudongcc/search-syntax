@@ -135,7 +135,7 @@ describe("Global Search", () => {
       fields: {
         id: { type: "number", searchable: true },
         tags: { type: "string", array: true, searchable: true },
-        createdAt: { type: "date", searchable: true },
+        createdAt: { type: "datetime", searchable: true },
       },
     });
     expect(result).toEqual({
@@ -386,9 +386,109 @@ describe("Type Coercion with Field Options", () => {
   });
 
   describe("date type", () => {
+    const options = {
+      fields: { due: { type: "date" as const, searchable: true } },
+      timezone: "+05:45",
+    };
+
+    it("keeps calendar days as strings in equality, comparison and global searches", () => {
+      expect(parse('due:"2024-02-29"', options)).toEqual({ due: "2024-02-29" });
+      expect(parse("due:2024-02-29,2024-03-01", options)).toEqual({
+        due: { $in: ["2024-02-29", "2024-03-01"] },
+      });
+      expect(parse("due:<=2024-02-29", options)).toEqual({
+        due: { $lte: "2024-02-29" },
+      });
+      expect(parse("2024-02-29", options)).toEqual({ due: "2024-02-29" });
+      expect(parse("due:null", options)).toEqual({ due: null });
+    });
+
+    it.each([
+      "2024",
+      "2024-02",
+      "2023-02-29",
+      "2024-04-31",
+      "2024-01-01T12:00:00Z",
+      "-1d",
+      ">=-1h",
+      ">=9007199254740991y",
+    ])("rejects invalid calendar date %s", (value) => {
+      expectUnsupportedSyntax(() => parse("due:" + value, options));
+    });
+
+    it("resolves relative days in the caller's calendar", () => {
+      jest.useFakeTimers({ now: new Date("2024-01-30T18:30:00Z") });
+      try {
+        for (const [offset, expected] of [
+          ["-1d", "2024-01-30"],
+          ["1w", "2024-02-07"],
+          ["1M", "2024-02-29"],
+          ["1y", "2025-01-31"],
+        ]) {
+          expect(parse("due:>=" + offset, options)).toEqual({
+            due: { $gte: expected },
+          });
+        }
+        expect(parse("due:>=0d", { ...options, timezone: "-03:30" })).toEqual({
+          due: { $gte: "2024-01-30" },
+        });
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+  });
+
+  describe("datetime type", () => {
+    it("rounds elapsed hours at the target offset, including repeated hours", () => {
+      jest.useFakeTimers({ now: new Date("2026-11-01T07:35:11.500Z") });
+      try {
+        const fields = { created: { type: "datetime" as const } };
+        expect(
+          parse("created:>=-1h", { fields, timezone: "America/New_York" }),
+        ).toEqual({
+          created: { $gte: new Date("2026-11-01T06:00:00Z") },
+        });
+        expect(parse("created:<=-1h", { fields, timezone: "+05:45" })).toEqual({
+          created: { $lte: new Date("2026-11-01T07:14:59.999Z") },
+        });
+        expect(parse("created:>=-1m", { fields, timezone: "+00:10" })).toEqual({
+          created: { $gte: new Date("2026-11-01T07:34:00Z") },
+        });
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it.each([
+      ["+05:45", "2026-03-07T18:15:00.000Z", "2026-03-08T18:14:59.999Z"],
+      ["-03:30", "2026-03-08T03:30:00.000Z", "2026-03-09T03:29:59.999Z"],
+      ["+00:10", "2026-03-07T23:50:00.000Z", "2026-03-08T23:49:59.999Z"],
+      [
+        "America/New_York",
+        "2026-03-08T05:00:00.000Z",
+        "2026-03-09T03:59:59.999Z",
+      ],
+    ])("resolves each boundary in %s", (timezone, start, end) => {
+      const options = {
+        fields: { created: { type: "datetime" as const } },
+        timezone,
+      };
+      expect(parse("created:2026-03-08", options)).toEqual({
+        created: { $gte: new Date(start), $lte: new Date(end) },
+      });
+      jest.useFakeTimers({ now: new Date("2026-03-09T12:00:00Z") });
+      try {
+        expect(parse("created:>=-1d", options)).toEqual({
+          created: { $gte: new Date(start) },
+        });
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it("should coerce valid date string", () => {
       const result = parse("created:2024-01-15", {
-        fields: { created: { type: "date" } },
+        fields: { created: { type: "datetime" } },
       });
       expect(result).toEqual({
         created: {
@@ -401,7 +501,7 @@ describe("Type Coercion with Field Options", () => {
     it("should coerce year and month precision date strings", () => {
       expect(
         parse("created:2024", {
-          fields: { created: { type: "date" } },
+          fields: { created: { type: "datetime" } },
         }),
       ).toEqual({
         created: {
@@ -412,7 +512,7 @@ describe("Type Coercion with Field Options", () => {
 
       expect(
         parse("created:2024-01", {
-          fields: { created: { type: "date" } },
+          fields: { created: { type: "datetime" } },
         }),
       ).toEqual({
         created: {
@@ -422,10 +522,10 @@ describe("Type Coercion with Field Options", () => {
       } satisfies Filter<{ created: Date }>);
     });
 
-    it("should preserve null equality for date fields", () => {
+    it("should preserve null equality for datetime fields", () => {
       expect(
         parse("created:null", {
-          fields: { created: { type: "date" } },
+          fields: { created: { type: "datetime" } },
         }),
       ).toEqual({
         created: null,
@@ -433,7 +533,7 @@ describe("Type Coercion with Field Options", () => {
 
       expect(
         parse("created:null,2024", {
-          fields: { created: { type: "date" } },
+          fields: { created: { type: "datetime" } },
           timezone: "UTC",
         }),
       ).toEqual({
@@ -454,13 +554,13 @@ describe("Type Coercion with Field Options", () => {
       // Use a string that won't trigger NOT parsing
       expectUnsupportedSyntax(() =>
         parse("created:invalid", {
-          fields: { created: { type: "date" } },
+          fields: { created: { type: "datetime" } },
         }),
       );
     });
 
     it("should reject date strings with invalid calendar parts", () => {
-      const options = { fields: { created: { type: "date" as const } } };
+      const options = { fields: { created: { type: "datetime" as const } } };
 
       expectUnsupportedSyntax(() => parse("created:2024-13", options));
       expectUnsupportedSyntax(() => parse("created:2024-13-01", options));
@@ -476,7 +576,7 @@ describe("Type Coercion with Field Options", () => {
     it("should reject invalid unquoted dates without creating global search terms", () => {
       const options = {
         fields: {
-          created: { type: "date" as const },
+          created: { type: "datetime" as const },
           title: { type: "string" as const, searchable: true },
         },
       };
@@ -489,7 +589,7 @@ describe("Type Coercion with Field Options", () => {
     it("should reject invalid unquoted date-like suffixes as one field value", () => {
       const options = {
         fields: {
-          created: { type: "date" as const },
+          created: { type: "datetime" as const },
           title: { type: "string" as const, searchable: true },
         },
       };
@@ -502,7 +602,7 @@ describe("Type Coercion with Field Options", () => {
 
     it("should parse date-only strings in the configured timezone", () => {
       const result = parse("created:2024-01-15", {
-        fields: { created: { type: "date" } },
+        fields: { created: { type: "datetime" } },
         timezone: "America/New_York",
       });
 
@@ -517,7 +617,7 @@ describe("Type Coercion with Field Options", () => {
     it("should parse year and month precision dates in the configured timezone", () => {
       expect(
         parse("created:2024", {
-          fields: { created: { type: "date" } },
+          fields: { created: { type: "datetime" } },
           timezone: "America/New_York",
         }),
       ).toEqual({
@@ -529,7 +629,7 @@ describe("Type Coercion with Field Options", () => {
 
       expect(
         parse("created:2024-01", {
-          fields: { created: { type: "date" } },
+          fields: { created: { type: "datetime" } },
           timezone: "America/New_York",
         }),
       ).toEqual({
@@ -543,7 +643,7 @@ describe("Type Coercion with Field Options", () => {
     it("should use OR ranges for multiple date values instead of $in", () => {
       expect(
         parse("created:2024-01,2024-02", {
-          fields: { created: { type: "date" } },
+          fields: { created: { type: "datetime" } },
           timezone: "UTC",
         }),
       ).toEqual({
@@ -566,7 +666,7 @@ describe("Type Coercion with Field Options", () => {
 
     it("should parse local datetimes in the configured timezone", () => {
       const result = parse("created:2024-01-15T12:00:00", {
-        fields: { created: { type: "date" } },
+        fields: { created: { type: "datetime" } },
         timezone: "America/New_York",
       });
 
@@ -577,7 +677,7 @@ describe("Type Coercion with Field Options", () => {
 
     it("should keep explicit datetime offsets when timezone is configured", () => {
       const result = parse("created:2024-01-15T12:00:00+08:00", {
-        fields: { created: { type: "date" } },
+        fields: { created: { type: "datetime" } },
         timezone: "America/New_York",
       });
 
@@ -589,7 +689,7 @@ describe("Type Coercion with Field Options", () => {
     it("should coerce ISO strings with milliseconds", () => {
       expect(
         parse("created:2024-01-15T12:00:00.123Z", {
-          fields: { created: { type: "date" } },
+          fields: { created: { type: "datetime" } },
         }),
       ).toEqual({
         created: new Date("2024-01-15T12:00:00.123Z"),
@@ -597,7 +697,7 @@ describe("Type Coercion with Field Options", () => {
 
       expect(
         parse("created:2024-01-15T12:00:00.123+08:00", {
-          fields: { created: { type: "date" } },
+          fields: { created: { type: "datetime" } },
           timezone: "America/New_York",
         }),
       ).toEqual({
@@ -607,7 +707,7 @@ describe("Type Coercion with Field Options", () => {
 
     it("should reject direct relative date values", () => {
       const options = {
-        fields: { created: { type: "date" as const } },
+        fields: { created: { type: "datetime" as const } },
         timezone: "UTC",
       };
 
@@ -621,7 +721,7 @@ describe("Type Coercion with Field Options", () => {
       let thrown: unknown;
       try {
         parse("created:-7d", {
-          fields: { created: { type: "date" } },
+          fields: { created: { type: "datetime" } },
         });
       } catch (error) {
         thrown = error;
@@ -637,7 +737,7 @@ describe("Type Coercion with Field Options", () => {
       try {
         expect(
           parse("created:>=1d", {
-            fields: { created: { type: "date" } },
+            fields: { created: { type: "datetime" } },
             timezone: "America/New_York",
           }),
         ).toEqual({
@@ -655,7 +755,7 @@ describe("Type Coercion with Field Options", () => {
       try {
         expect(
           parse("created:>=-1w created:<1M", {
-            fields: { created: { type: "date" } },
+            fields: { created: { type: "datetime" } },
           }),
         ).toEqual({
           $and: [
@@ -674,7 +774,7 @@ describe("Type Coercion with Field Options", () => {
 
       try {
         const options = {
-          fields: { created: { type: "date" as const } },
+          fields: { created: { type: "datetime" as const } },
           timezone: "UTC",
         };
 
@@ -700,7 +800,7 @@ describe("Type Coercion with Field Options", () => {
 
     it("should snap date-only comparisons to precision boundaries", () => {
       const options = {
-        fields: { created: { type: "date" as const } },
+        fields: { created: { type: "datetime" as const } },
         timezone: "UTC",
       };
 
@@ -728,7 +828,7 @@ describe("Type Coercion with Field Options", () => {
       try {
         expect(
           parse("created:>=1M", {
-            fields: { created: { type: "date" } },
+            fields: { created: { type: "datetime" } },
             timezone: "UTC",
           }),
         ).toEqual({
@@ -746,7 +846,7 @@ describe("Type Coercion with Field Options", () => {
       try {
         expect(
           parse("created:>=1y", {
-            fields: { created: { type: "date" } },
+            fields: { created: { type: "datetime" } },
             timezone: "UTC",
           }),
         ).toEqual({
@@ -757,7 +857,7 @@ describe("Type Coercion with Field Options", () => {
       }
     });
 
-    it("should not coerce relative date strings in global search for date fields", () => {
+    it("should not coerce relative date strings in global search for datetime fields", () => {
       jest.useFakeTimers();
       jest.setSystemTime(new Date("2024-01-15T10:30:00.000Z"));
 
@@ -765,7 +865,7 @@ describe("Type Coercion with Field Options", () => {
         const result = parse("-7d", {
           fields: {
             title: { type: "string", searchable: true },
-            created: { type: "date", searchable: true },
+            created: { type: "datetime", searchable: true },
           },
         });
 
@@ -778,7 +878,7 @@ describe("Type Coercion with Field Options", () => {
     });
 
     it("should reject unsupported relative date units and overflowed dates", () => {
-      const options = { fields: { created: { type: "date" as const } } };
+      const options = { fields: { created: { type: "datetime" as const } } };
 
       expectUnsupportedSyntax(() => parse('created:"1Q"', options));
       expectUnsupportedSyntax(() => parse('created:"1quarter"', options));
@@ -790,7 +890,7 @@ describe("Type Coercion with Field Options", () => {
     });
 
     it("should reject long relative date units", () => {
-      const options = { fields: { created: { type: "date" as const } } };
+      const options = { fields: { created: { type: "datetime" as const } } };
 
       expectUnsupportedSyntax(() => parse('created:"1second"', options));
       expectUnsupportedSyntax(() => parse('created:"1minute"', options));

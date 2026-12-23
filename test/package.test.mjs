@@ -39,12 +39,35 @@ test("date-time parsing handles long whitespace within a bounded time", () => {
         import { parse } from "search-syntax";
         const value = "2024-01-15" + " ".repeat(1_000_000) + "12:00:00";
         const result = parse('created:"' + value + '"', {
-          fields: { created: { type: "date" } },
+          fields: { created: { type: "datetime" } },
           timezone: "UTC",
         });
         assert.deepEqual(result, { created: new Date("2024-01-15T12:00:00.000Z") });
       `,
     ],
     { timeout: 5_000, stdio: "pipe" },
+  );
+});
+
+test("a server DST change cannot move another timezone's day boundaries", () => {
+  execFileSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "--eval",
+      `
+        import assert from "node:assert/strict";
+        import { parse } from "search-syntax";
+        const fields = { created: { type: "datetime" } };
+        for (const day of ["2026-03-08", "2026-11-01"]) {
+          const result = parse("created:" + day, { fields, timezone: "+08:00" });
+          assert.deepEqual(result.created, {
+            $gte: new Date(day + "T00:00:00.000+08:00"),
+            $lte: new Date(day + "T23:59:59.999+08:00"),
+          });
+        }
+      `,
+    ],
+    { env: { ...process.env, TZ: "America/Los_Angeles" } },
   );
 });

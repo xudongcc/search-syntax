@@ -29,10 +29,10 @@ export interface ParseOptions {
   aliases?: Record<string, string>;
 
   /**
-   * User timezone to use when parsing date values without explicit offsets
+   * User timezone to use when parsing datetime values without explicit offsets
    * and resolving relative date offsets in comparisons. Defaults to the
    * system timezone.
-   * @example "Asia/Shanghai", "America/New_York"
+   * @example "Asia/Shanghai", "America/New_York", "+05:45"
    */
   timezone?: string;
 }

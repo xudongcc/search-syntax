@@ -43,16 +43,17 @@ interface StringFieldOptions extends BaseFieldOptions {
 }
 
 /**
- * Configuration options for non-string fields (number, boolean, date).
+ * Configuration options for non-string fields (number, boolean, date, datetime).
  */
 interface NonStringFieldOptions extends BaseFieldOptions {
   /**
    * The data type of the field.
    * - `"number"` - Numeric values (integers or decimals)
    * - `"boolean"` - Boolean values (true/false)
-   * - `"date"` - Date/datetime values, with relative date offsets in comparisons
+   * - `"date"` - Calendar dates as YYYY-MM-DD strings
+   * - `"datetime"` - Timestamps as Date values or precision ranges
    */
-  type: "number" | "boolean" | "date";
+  type: "number" | "boolean" | "date" | "datetime";
 }
 
 /**
