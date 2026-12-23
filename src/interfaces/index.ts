@@ -59,7 +59,7 @@ export interface ComparisonOperators<T = unknown> {
 
   /**
    * Matches any of the values specified in an array.
-   * Used for comma-separated non-date values in search syntax
+   * Used for comma-separated non-datetime values in search syntax
    * (e.g., `status:active,pending`).
    * @see https://www.mongodb.com/docs/manual/reference/operator/query/in/
    */

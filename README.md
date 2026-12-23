@@ -17,6 +17,12 @@ pnpm add search-syntax
 yarn add search-syntax
 ```
 
+## Migrating to v5
+
+Change existing timestamp fields from `type: "date"` to `type: "datetime"` to keep
+receiving JavaScript `Date` values and time ranges. Use `type: "date"` for
+calendar dates such as due dates. They now produce `YYYY-MM-DD` strings.
+
 ## Migrating to v4
 
 Version 4 upgrades Chevrotain to version 13, requires Node.js 22 or later, and
@@ -94,7 +100,7 @@ parse('author:"John Doe"');   // { author: "John Doe" }
 parse("count:42");            // { count: 42 }
 parse("active:true");         // { active: true }
 parse("date:2024-01-01");     // { date: Date }
-parse("created:2024", { fields: { created: { type: "date" } } });
+parse("created:2024", { fields: { created: { type: "datetime" } } });
 // { created: { $gte: Date, $lte: Date } } for the full year
 parse("image:null");          // { image: null }
 ```
@@ -116,18 +122,33 @@ parse("stock:<10");    // { stock: { $lt: 10 } }
 parse("rating:<=5");   // { rating: { $lte: 5 } }
 ```
 
-### Date Values
+### Calendar dates
 
-Fields configured with `type: "date"` accept `YYYY`, `YYYY-MM`, `YYYY-MM-DD`, and ISO datetimes. Date values without an explicit offset are parsed in the system timezone by default, or in the configured user `timezone`. Comparisons also accept relative date offsets, resolved from the current time in that timezone:
+Fields with `type: "date"` accept valid `YYYY-MM-DD` dates. Literal dates stay
+unchanged in every timezone. Comparisons also accept relative days, weeks,
+months and years (`d`, `w`, `M`, `y`) based on today's date in the configured
+timezone. Hours, timestamps and partial dates are rejected.
+
+```typescript
+const options = { fields: { due: { type: "date" } }, timezone: "+05:45" } as const;
+parse("due:2028-02-29", options);
+// => { due: "2028-02-29" }
+parse("due:>=-1d", options);
+// => { due: { $gte: "2028-02-28" } } if today is February 29, 2028
+```
+
+### Timestamps
+
+Fields configured with `type: "datetime"` accept `YYYY`, `YYYY-MM`, `YYYY-MM-DD`, and ISO datetimes. Date values without an explicit offset are parsed in the system timezone by default, or in the configured user `timezone`. Comparisons also accept relative date offsets, resolved from the current time in that timezone:
 
 ```typescript
 parse("created:>=-7d", {
-  fields: { created: { type: "date" } },
+  fields: { created: { type: "datetime" } },
 });
 // => { created: { $gte: Date } }
 
 parse("created:2024-01,2024-02", {
-  fields: { created: { type: "date" } },
+  fields: { created: { type: "datetime" } },
 });
 // => { $or: [
 //   { created: { $gte: Date, $lte: Date } },
@@ -135,7 +156,7 @@ parse("created:2024-01,2024-02", {
 // ] }
 
 parse("created:2024-01-15", {
-  fields: { created: { type: "date" } },
+  fields: { created: { type: "datetime" } },
   timezone: "Asia/Shanghai",
 });
 // => { created: {
@@ -152,7 +173,7 @@ In comparisons, date-like values are aligned to range boundaries: `>=` and `<` u
 
 ### Multiple Values
 
-Comma-separated values create an `$in` query for non-date fields. Array fields use `$contains`, and date fields use `$or` so date precision values can expand to ranges:
+Comma-separated values create an `$in` query for non-datetime fields. Array fields use `$contains`, and datetime fields use `$or` so date precision values can expand to ranges:
 
 ```typescript
 parse("status:active,pending,draft");
@@ -164,7 +185,7 @@ parse("tags:vue,react", {
 // => { tags: { $contains: ["vue", "react"] } }
 
 parse("created:2024-01,2024-02", {
-  fields: { created: { type: "date" } }
+  fields: { created: { type: "datetime" } }
 });
 // => { $or: [
 //   { created: { $gte: Date, $lte: Date } },
@@ -264,7 +285,7 @@ parse("count:abc", {
 // throws UnsupportedSyntaxError
 
 parse("created:-1w", {
-  fields: { created: { type: "date" } }
+  fields: { created: { type: "datetime" } }
 });
 // throws UnsupportedSyntaxError
 ```
@@ -277,13 +298,13 @@ parse("created:-1w", {
 |--------|------|-------------|
 | `fields` | `Record<string, FieldOptions>` | Field definitions for type coercion |
 | `aliases` | `Record<string, string>` | Field name aliases |
-| `timezone` | `string` | User timezone for date parsing and relative date comparisons; defaults to the system timezone |
+| `timezone` | `string` | IANA timezone or fixed offset, e.g. `Asia/Shanghai` or `+05:45`. Defaults to the system timezone |
 
 ### FieldOptions
 
 | Option | Type | Description |
 |--------|------|-------------|
-| `type` | `"string" \| "number" \| "boolean" \| "date"` | Data type for coercion |
+| `type` | `"string" \| "number" \| "boolean" \| "date" \| "datetime"` | Data type for coercion |
 | `array` | `boolean` | Whether the field contains an array |
 | `searchable` | `boolean` | Include in global search |
 | `fulltext` | `boolean` | Use `$fulltext` for string equality searches |
@@ -298,7 +319,7 @@ const filter = parse("john tag:typescript,react created:>2024-01-01", {
   fields: {
     name: { type: "string", searchable: true },
     tag: { type: "string", array: true },
-    created: { type: "date" },
+    created: { type: "datetime" },
   },
   aliases: {
     author: "createdBy",

@@ -11,7 +11,7 @@ import { hasValidValues } from "./utils/index.js";
  * Supports a search syntax similar to GitHub, Shopify, and Gmail:
  * - Field search: `field:value`, `field:"value with spaces"`
  * - Comparison operators: `field:>5`, `field:>=10`, `field:<20`, `field:<=30`
- * - Multiple values: `field:a,b,c` (produces `$in`, `$contains`, or `$or` for date fields)
+ * - Multiple values: `field:a,b,c` (produces `$in`, `$contains`, or `$or` for datetime fields)
  * - Prefix search: `field:abc*` when the string field is configured with `prefix: true`
  * - Logical operators: `AND`, `OR`, `-` (NOT)
  * - Grouping: `(field1:a OR field2:b)`

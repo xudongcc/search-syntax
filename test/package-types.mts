@@ -15,3 +15,9 @@ parser.input = searchSyntaxLexer.tokenize("id:1").tokens;
 const cst: QueryCstNode = parser.query();
 new SearchSyntaxCstVisitor(options).visit(cst);
 void filter;
+
+const deadlines: Filter<{ due: string; created: Date }> | null = parse(
+  "due:>=-1d created:2028-02",
+  { fields: { due: { type: "date" }, created: { type: "datetime" } } },
+);
+void deadlines;

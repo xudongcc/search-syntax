@@ -7,7 +7,7 @@
  * import { parse, UnsupportedSyntaxError } from "search-syntax";
  *
  * try {
- *   parse("created:-1w", { fields: { created: { type: "date" } } });
+ *   parse("created:-1w", { fields: { created: { type: "datetime" } } });
  * } catch (error) {
  *   if (error instanceof UnsupportedSyntaxError) {
  *     console.log(error.field); // "created"
