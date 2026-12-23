@@ -7,7 +7,7 @@ A search syntax parser similar to GitHub, Shopify, and Gmail. Converts human-rea
 
 ## Installation
 
-Requires Node.js 22 or later. This package is ESM-only.
+Requires Node.js 24 or later. This package is ESM-only.
 
 ```bash
 npm install search-syntax
@@ -19,13 +19,16 @@ yarn add search-syntax
 
 ## Migrating to v5
 
+Use Node.js 24 or later. CI covers Node.js 24 and 26. The package continues
+to expose only the native ESM entry point.
+
 Change existing timestamp fields from `type: "date"` to `type: "datetime"` to keep
 receiving JavaScript `Date` values and time ranges. Use `type: "date"` for
 calendar dates such as due dates. They now produce `YYYY-MM-DD` strings.
 
 ## Migrating to v4
 
-Version 4 upgrades Chevrotain to version 13, requires Node.js 22 or later, and
+Version 4 upgrades Chevrotain to version 13 and
 publishes native ESM JavaScript and TypeScript declarations without bundling.
 Chevrotain no longer depends on Lodash, and search-syntax's own `lodash-es`
 dependency now requires version 4.18.1 or later to include the security fixes.
@@ -54,7 +57,7 @@ and [changelog](https://chevrotain.io/docs/changes/CHANGELOG.html) for details.
 ## Development
 
 Use Node.js 24.21.0 or later and the pnpm version pinned in `package.json` for
-development. The published package supports Node.js 22.0.0 and later.
+development.
 
 `pnpm build` compiles with TypeScript 7 and generates the CST declarations.
 `pnpm lint`, `pnpm test:coverage`, and `pnpm test:package` check the source and

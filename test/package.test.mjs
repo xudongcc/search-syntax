@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createRequire } from "node:module";
 import { test } from "node:test";
 import {
   parse,
@@ -7,6 +8,13 @@ import {
   SearchSyntaxParser,
   searchSyntaxLexer,
 } from "search-syntax";
+
+test("the package exposes only its ESM entry point", () => {
+  const require = createRequire(import.meta.url);
+  assert.throws(() => require("search-syntax"), {
+    code: "ERR_PACKAGE_PATH_NOT_EXPORTED",
+  });
+});
 
 test("ESM entry point parses queries and reports invalid input", () => {
   assert.deepEqual(parse("status:active OR status:pending"), {
