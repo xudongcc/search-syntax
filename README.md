@@ -129,26 +129,25 @@ parse("rating:<=5");   // { rating: { $lte: 5 } }
 
 Fields with `type: "date"` accept valid `YYYY-MM-DD` dates. Literal dates stay
 unchanged in every timezone. Comparisons also accept relative days, weeks,
-months and years (`d`, `w`, `M`, `y`) based on today's date in the configured
-timezone. Hours, timestamps and partial dates are rejected.
+months and years (`d`, `w`, `M`, `y`) as strings. Hours, timestamps and partial dates are rejected.
 
 ```typescript
 const options = { fields: { due: { type: "date" } }, timezone: "+05:45" } as const;
 parse("due:2028-02-29", options);
 // => { due: "2028-02-29" }
 parse("due:>=-1d", options);
-// => { due: { $gte: "2028-02-28" } } if today is February 29, 2028
+// => { due: { $gte: "-1d" } }
 ```
 
 ### Timestamps
 
-Fields configured with `type: "datetime"` accept `YYYY`, `YYYY-MM`, `YYYY-MM-DD`, and ISO datetimes. Date values without an explicit offset are parsed in the system timezone by default, or in the configured user `timezone`. Comparisons also accept relative date offsets, resolved from the current time in that timezone:
+Fields configured with `type: "datetime"` accept `YYYY`, `YYYY-MM`, `YYYY-MM-DD`, and ISO datetimes. Date values without an explicit offset are parsed in the system timezone by default, or in the configured user `timezone`. Comparisons also accept relative offsets. The parser preserves these strings so the query executor can choose a consistent reference time.
 
 ```typescript
 parse("created:>=-7d", {
   fields: { created: { type: "datetime" } },
 });
-// => { created: { $gte: Date } }
+// => { created: { $gte: "-7d" } }
 
 parse("created:2024-01,2024-02", {
   fields: { created: { type: "datetime" } },
@@ -168,11 +167,13 @@ parse("created:2024-01-15", {
 // } }
 ```
 
-Relative offsets use `[+|-]number + unit` in comparison expressions. Omitting the sign adds the offset to the current time, so `created:>=1h` means one hour from now. Supported units are `s`, `m`, `h`, `d`, `w`, `M`, and `y`; `m` means minute and `M` means month. Long units such as `seconds`, `minutes`, or `weeks` are not supported. Direct field searches such as `created:-1w` are not supported.
+Offsets have a maximum magnitude of 2,147,483,647. Relative offsets use `[+|-]number + unit` in comparison expressions. Omitting the sign adds the offset to the current time, so `created:>=1h` means one hour from now. Supported units are `s`, `m`, `h`, `d`, `w`, `M`, and `y`; `m` means minute and `M` means month. Long units such as `seconds`, `minutes`, or `weeks` are not supported. Direct field searches such as `created:-1w` are not supported.
 
 Direct field searches for date precision values use inclusive ranges: `created:2024-01-15` matches that day, `created:2024-01` matches that month, and `created:2024` matches that year.
 
-In comparisons, date-like values are aligned to range boundaries: `>=` and `<` use the start boundary, while `>` and `<=` use the end boundary. For example, `created:>=-7d` starts at the beginning of the target day; `created:<=2024-01` ends at the end of January 2024.
+Absolute dates in comparisons are aligned to range boundaries. `>=` and `<` use the start boundary, while `>` and `<=` use the end boundary.
+
+**Migration from 5.1** — Resolve relative comparison strings before executing the filter. The parser no longer reads the clock or rounds offsets to unit boundaries. The `timezone` option still applies to absolute dates and local timestamps.
 
 ### Multiple Values
 

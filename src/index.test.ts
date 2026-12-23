@@ -1,5 +1,3 @@
-import { jest } from "@jest/globals";
-
 import {
   parse,
   ParseError,
@@ -416,49 +414,17 @@ describe("Type Coercion with Field Options", () => {
       expectUnsupportedSyntax(() => parse("due:" + value, options));
     });
 
-    it("resolves relative days in the caller's calendar", () => {
-      jest.useFakeTimers({ now: new Date("2024-01-30T18:30:00Z") });
-      try {
-        for (const [offset, expected] of [
-          ["-1d", "2024-01-30"],
-          ["1w", "2024-02-07"],
-          ["1M", "2024-02-29"],
-          ["1y", "2025-01-31"],
-        ]) {
-          expect(parse("due:>=" + offset, options)).toEqual({
-            due: { $gte: expected },
-          });
-        }
-        expect(parse("due:>=0d", { ...options, timezone: "-03:30" })).toEqual({
-          due: { $gte: "2024-01-30" },
+    it.each(["-1d", "1w", "+1M", "1y", "0d"])(
+      "preserves %s for the calendar consumer",
+      (offset) => {
+        expect(parse("due:>=" + offset, options)).toEqual({
+          due: { $gte: offset },
         });
-      } finally {
-        jest.useRealTimers();
-      }
-    });
+      },
+    );
   });
 
   describe("datetime type", () => {
-    it("rounds elapsed hours at the target offset, including repeated hours", () => {
-      jest.useFakeTimers({ now: new Date("2026-11-01T07:35:11.500Z") });
-      try {
-        const fields = { created: { type: "datetime" as const } };
-        expect(
-          parse("created:>=-1h", { fields, timezone: "America/New_York" }),
-        ).toEqual({
-          created: { $gte: new Date("2026-11-01T06:00:00Z") },
-        });
-        expect(parse("created:<=-1h", { fields, timezone: "+05:45" })).toEqual({
-          created: { $lte: new Date("2026-11-01T07:14:59.999Z") },
-        });
-        expect(parse("created:>=-1m", { fields, timezone: "+00:10" })).toEqual({
-          created: { $gte: new Date("2026-11-01T07:34:00Z") },
-        });
-      } finally {
-        jest.useRealTimers();
-      }
-    });
-
     it.each([
       ["+05:45", "2026-03-07T18:15:00.000Z", "2026-03-08T18:14:59.999Z"],
       ["-03:30", "2026-03-08T03:30:00.000Z", "2026-03-09T03:29:59.999Z"],
@@ -476,14 +442,6 @@ describe("Type Coercion with Field Options", () => {
       expect(parse("created:2026-03-08", options)).toEqual({
         created: { $gte: new Date(start), $lte: new Date(end) },
       });
-      jest.useFakeTimers({ now: new Date("2026-03-09T12:00:00Z") });
-      try {
-        expect(parse("created:>=-1d", options)).toEqual({
-          created: { $gte: new Date(start) },
-        });
-      } finally {
-        jest.useRealTimers();
-      }
     });
 
     it("should coerce valid date string", () => {
@@ -730,73 +688,27 @@ describe("Type Coercion with Field Options", () => {
       expect(thrown).toMatchObject({ field: "created", value: "-7d" });
     });
 
-    it("should resolve relative date comparisons from the configured timezone", () => {
-      jest.useFakeTimers();
-      jest.setSystemTime(new Date("2024-03-09T17:00:00.000Z"));
-
-      try {
-        expect(
-          parse("created:>=1d", {
-            fields: { created: { type: "datetime" } },
-            timezone: "America/New_York",
-          }),
-        ).toEqual({
-          created: { $gte: new Date("2024-03-10T05:00:00.000Z") },
-        } satisfies Filter<{ created: Date }>);
-      } finally {
-        jest.useRealTimers();
-      }
-    });
-
-    it("should coerce relative date strings in comparisons", () => {
-      jest.useFakeTimers();
-      jest.setSystemTime(new Date("2024-01-15T10:30:00.000Z"));
-
-      try {
-        expect(
-          parse("created:>=-1w created:<1M", {
-            fields: { created: { type: "datetime" } },
-          }),
-        ).toEqual({
-          $and: [
-            { created: { $gte: new Date(2024, 0, 8) } },
-            { created: { $lt: new Date(2024, 1, 15) } },
-          ],
-        } satisfies Filter<{ created: Date }>);
-      } finally {
-        jest.useRealTimers();
-      }
-    });
-
-    it("should snap relative date comparisons to range boundaries", () => {
-      jest.useFakeTimers();
-      jest.setSystemTime(new Date("2024-01-15T10:30:00.000Z"));
-
-      try {
-        const options = {
-          fields: { created: { type: "datetime" as const } },
-          timezone: "UTC",
-        };
-
-        expect(parse("created:>=-7d", options)).toEqual({
-          created: { $gte: new Date("2024-01-08T00:00:00.000Z") },
-        } satisfies Filter<{ created: Date }>);
-
-        expect(parse("created:>-7d", options)).toEqual({
-          created: { $gt: new Date("2024-01-08T23:59:59.999Z") },
-        } satisfies Filter<{ created: Date }>);
-
-        expect(parse("created:<-7d", options)).toEqual({
-          created: { $lt: new Date("2024-01-08T00:00:00.000Z") },
-        } satisfies Filter<{ created: Date }>);
-
-        expect(parse("created:<=-7d", options)).toEqual({
-          created: { $lte: new Date("2024-01-08T23:59:59.999Z") },
-        } satisfies Filter<{ created: Date }>);
-      } finally {
-        jest.useRealTimers();
-      }
-    });
+    it.each(["-1s", "+1m", "-1h", "-7d", "1w", "1M", "1y"])(
+      "preserves %s for every comparison without reading the clock",
+      (offset) => {
+        const fields = { created: { type: "datetime" as const } };
+        for (const [op, key] of [
+          [">=", "$gte"],
+          [">", "$gt"],
+          ["<", "$lt"],
+          ["<=", "$lte"],
+        ]) {
+          expect(
+            parse("created:" + op + offset, {
+              fields,
+              timezone: "America/New_York",
+            }),
+          ).toEqual({
+            created: { [key]: offset },
+          });
+        }
+      },
+    );
 
     it("should snap date-only comparisons to precision boundaries", () => {
       const options = {
@@ -821,60 +733,17 @@ describe("Type Coercion with Field Options", () => {
       } satisfies Filter<{ created: Date }>);
     });
 
-    it("should clamp month offsets to the target month", () => {
-      jest.useFakeTimers();
-      jest.setSystemTime(new Date("2024-01-31T10:30:00.000Z"));
+    it("keeps relative offsets out of datetime global search", () => {
+      const result = parse("-7d", {
+        fields: {
+          title: { type: "string", searchable: true },
+          created: { type: "datetime", searchable: true },
+        },
+      });
 
-      try {
-        expect(
-          parse("created:>=1M", {
-            fields: { created: { type: "datetime" } },
-            timezone: "UTC",
-          }),
-        ).toEqual({
-          created: { $gte: new Date("2024-02-29T00:00:00.000Z") },
-        } satisfies Filter<{ created: Date }>);
-      } finally {
-        jest.useRealTimers();
-      }
-    });
-
-    it("should clamp year offsets from leap day", () => {
-      jest.useFakeTimers();
-      jest.setSystemTime(new Date("2024-02-29T10:30:00.000Z"));
-
-      try {
-        expect(
-          parse("created:>=1y", {
-            fields: { created: { type: "datetime" } },
-            timezone: "UTC",
-          }),
-        ).toEqual({
-          created: { $gte: new Date("2025-02-28T00:00:00.000Z") },
-        } satisfies Filter<{ created: Date }>);
-      } finally {
-        jest.useRealTimers();
-      }
-    });
-
-    it("should not coerce relative date strings in global search for datetime fields", () => {
-      jest.useFakeTimers();
-      jest.setSystemTime(new Date("2024-01-15T10:30:00.000Z"));
-
-      try {
-        const result = parse("-7d", {
-          fields: {
-            title: { type: "string", searchable: true },
-            created: { type: "datetime", searchable: true },
-          },
-        });
-
-        expect(result).toEqual({
-          title: "-7d",
-        } satisfies Filter<{ title: string; created: Date }>);
-      } finally {
-        jest.useRealTimers();
-      }
+      expect(result).toEqual({
+        title: "-7d",
+      } satisfies Filter<{ title: string; created: Date }>);
     });
 
     it("should reject unsupported relative date units and overflowed dates", () => {
@@ -885,7 +754,7 @@ describe("Type Coercion with Field Options", () => {
       expectUnsupportedSyntax(() => parse('created:"1ms"', options));
       expectUnsupportedSyntax(() => parse('created:"1millisecond"', options));
       expectUnsupportedSyntax(() =>
-        parse("created:9007199254740991y", options),
+        parse("created:>=9007199254740991y", options),
       );
     });
 

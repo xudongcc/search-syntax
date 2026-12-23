@@ -21,3 +21,6 @@ const deadlines: Filter<{ due: string; created: Date }> | null = parse(
   { fields: { due: { type: "date" }, created: { type: "datetime" } } },
 );
 void deadlines;
+
+const relative: Filter<{ created: Date }> = { created: { $gte: "-7d" } };
+void relative;
