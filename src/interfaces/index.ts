@@ -8,8 +8,8 @@ export * from "./ParseOptions.js";
  */
 export type ArrayElement<T> = T extends ReadonlyArray<infer U> ? T | U : T;
 
-/** A temporal comparison may contain an unresolved offset such as `-7d`. */
-type ComparisonValue<T> = T extends Date ? T | string : T;
+/** Dates and timestamps stay as strings until the query is executed. */
+type ComparisonValue<T> = T extends Date ? string : T;
 
 /**
  * MongoDB-style comparison operators for field values.
@@ -34,7 +34,7 @@ export interface ComparisonOperators<T = unknown> {
    * Matches values that are equal to a specified value.
    * @see https://www.mongodb.com/docs/manual/reference/operator/query/eq/
    */
-  $eq?: T;
+  $eq?: ComparisonValue<T>;
 
   /**
    * Matches values that are greater than a specified value.
@@ -66,13 +66,13 @@ export interface ComparisonOperators<T = unknown> {
    * (e.g., `status:active,pending`).
    * @see https://www.mongodb.com/docs/manual/reference/operator/query/in/
    */
-  $in?: T[];
+  $in?: ComparisonValue<T>[];
 
   /**
    * Matches arrays that contain all elements specified in the query.
    * Used for array fields in search syntax.
    */
-  $contains?: T[];
+  $contains?: ComparisonValue<T>[];
 
   /**
    * Performs full-text search on string fields.
@@ -163,7 +163,9 @@ export interface LogicalOperators<T = Record<string, unknown>> {
  * ```
  */
 export type Filter<T = Record<string, unknown>> = {
-  [P in keyof T]?: ArrayElement<T[P]> | ComparisonOperators<ArrayElement<T[P]>>;
+  [P in keyof T]?:
+    | ComparisonValue<ArrayElement<T[P]>>
+    | ComparisonOperators<ArrayElement<T[P]>>;
 } & LogicalOperators<T>;
 
 // Legacy type aliases for backward compatibility

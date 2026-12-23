@@ -22,9 +22,12 @@ yarn add search-syntax
 Use Node.js 24 or later. CI covers Node.js 24 and 26. The package continues
 to expose only the native ESM entry point.
 
-Change existing timestamp fields from `type: "date"` to `type: "datetime"` to keep
-receiving JavaScript `Date` values and time ranges. Use `type: "date"` for
-calendar dates such as due dates. They now produce `YYYY-MM-DD` strings.
+Use `type: "datetime"` for timestamps and `type: "date"` for calendar dates.
+
+**Upgrading from 5.2** — Remove the `timezone` option. Dates and timestamps now
+produce strings, including untyped ISO date tokens. Apply the caller's timezone
+when executing a query. Resolve relative offsets there as well. Avoid passing
+the new values directly to a database that interprets local time in its own zone.
 
 ## Migrating to v4
 
@@ -102,9 +105,9 @@ parse("name:john");           // { name: "john" }
 parse('author:"John Doe"');   // { author: "John Doe" }
 parse("count:42");            // { count: 42 }
 parse("active:true");         // { active: true }
-parse("date:2024-01-01");     // { date: Date }
+parse("date:2024-01-01");     // { date: "2024-01-01" }
 parse("created:2024", { fields: { created: { type: "datetime" } } });
-// { created: { $gte: Date, $lte: Date } } for the full year
+// { created: { $gte: "2024-01-01", $lte: "2024-12-31" } }
 parse("image:null");          // { image: null }
 ```
 
@@ -132,7 +135,7 @@ unchanged in every timezone. Comparisons also accept relative days, weeks,
 months and years (`d`, `w`, `M`, `y`) as strings. Hours, timestamps and partial dates are rejected.
 
 ```typescript
-const options = { fields: { due: { type: "date" } }, timezone: "+05:45" } as const;
+const options = { fields: { due: { type: "date" } } } as const;
 parse("due:2028-02-29", options);
 // => { due: "2028-02-29" }
 parse("due:>=-1d", options);
@@ -141,39 +144,23 @@ parse("due:>=-1d", options);
 
 ### Timestamps
 
-Fields configured with `type: "datetime"` accept `YYYY`, `YYYY-MM`, `YYYY-MM-DD`, and ISO datetimes. Date values without an explicit offset are parsed in the system timezone by default, or in the configured user `timezone`. Comparisons also accept relative offsets. The parser preserves these strings so the query executor can choose a consistent reference time.
+Fields with `type: "datetime"` accept `YYYY`, `YYYY-MM`, `YYYY-MM-DD`, ISO timestamps and relative comparisons. The parser preserves fractional seconds and explicit offsets. A local time stays local. Quoted whitespace separators and compact offsets are normalized to ISO form.
 
 ```typescript
-parse("created:>=-7d", {
-  fields: { created: { type: "datetime" } },
-});
+const options = { fields: { created: { type: "datetime" } } } as const;
+parse("created:>=-7d", options);
 // => { created: { $gte: "-7d" } }
-
-parse("created:2024-01,2024-02", {
-  fields: { created: { type: "datetime" } },
-});
-// => { $or: [
-//   { created: { $gte: Date, $lte: Date } },
-//   { created: { $gte: Date, $lte: Date } }
-// ] }
-
-parse("created:2024-01-15", {
-  fields: { created: { type: "datetime" } },
-  timezone: "Asia/Shanghai",
-});
-// => { created: {
-//   $gte: Date("2024-01-14T16:00:00.000Z"),
-//   $lte: Date("2024-01-15T15:59:59.999Z")
-// } }
+parse("created:2024-01-15", options);
+// => { created: "2024-01-15" }
+parse("created:2024-02", options);
+// => { created: { $gte: "2024-02-01", $lte: "2024-02-29" } }
+parse('created:"2024-01-15T12:00:00.123456+08:00"', options);
+// => { created: "2024-01-15T12:00:00.123456+08:00" }
 ```
 
 Offsets have a maximum magnitude of 2,147,483,647. Relative offsets use `[+|-]number + unit` in comparison expressions. Omitting the sign adds the offset to the current time, so `created:>=1h` means one hour from now. Supported units are `s`, `m`, `h`, `d`, `w`, `M`, and `y`; `m` means minute and `M` means month. Long units such as `seconds`, `minutes`, or `weeks` are not supported. Direct field searches such as `created:-1w` are not supported.
 
-Direct field searches for date precision values use inclusive ranges: `created:2024-01-15` matches that day, `created:2024-01` matches that month, and `created:2024` matches that year.
-
-Absolute dates in comparisons are aligned to range boundaries. `>=` and `<` use the start boundary, while `>` and `<=` use the end boundary.
-
-**Migration from 5.1** — Resolve relative comparison strings before executing the filter. The parser no longer reads the clock or rounds offsets to unit boundaries. The `timezone` option still applies to absolute dates and local timestamps.
+Years and months expand to inclusive calendar dates. For comparisons, `>=` and `<` select the first day, while `>` and `<=` select the last day. The executor should match a calendar day from local midnight up to, but excluding, the next local midnight. For example, interpret `created:<=2024-02` as strictly before March 1 in the caller's timezone.
 
 ### Multiple Values
 
@@ -192,8 +179,8 @@ parse("created:2024-01,2024-02", {
   fields: { created: { type: "datetime" } }
 });
 // => { $or: [
-//   { created: { $gte: Date, $lte: Date } },
-//   { created: { $gte: Date, $lte: Date } }
+//   { created: { $gte: "2024-01-01", $lte: "2024-01-31" } },
+//   { created: { $gte: "2024-02-01", $lte: "2024-02-29" } }
 // ] }
 ```
 
@@ -302,7 +289,6 @@ parse("created:-1w", {
 |--------|------|-------------|
 | `fields` | `Record<string, FieldOptions>` | Field definitions for type coercion |
 | `aliases` | `Record<string, string>` | Field name aliases |
-| `timezone` | `string` | IANA timezone or fixed offset, e.g. `Asia/Shanghai` or `+05:45`. Defaults to the system timezone |
 
 ### FieldOptions
 
