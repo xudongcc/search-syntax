@@ -51,7 +51,7 @@ interface NonStringFieldOptions extends BaseFieldOptions {
    * - `"number"` - Numeric values (integers or decimals)
    * - `"boolean"` - Boolean values (true/false)
    * - `"date"` - Calendar dates as YYYY-MM-DD strings
-   * - `"datetime"` - Timestamps as Date values or precision ranges
+   * - `"datetime"` - Absolute timestamps as Date values or precision ranges. Relative comparisons retain strings.
    */
   type: "number" | "boolean" | "date" | "datetime";
 }

@@ -8,6 +8,9 @@ export * from "./ParseOptions.js";
  */
 export type ArrayElement<T> = T extends ReadonlyArray<infer U> ? T | U : T;
 
+/** A temporal comparison may contain an unresolved offset such as `-7d`. */
+type ComparisonValue<T> = T extends Date ? T | string : T;
+
 /**
  * MongoDB-style comparison operators for field values.
  * These operators are used to build query conditions.
@@ -37,25 +40,25 @@ export interface ComparisonOperators<T = unknown> {
    * Matches values that are greater than a specified value.
    * @see https://www.mongodb.com/docs/manual/reference/operator/query/gt/
    */
-  $gt?: T;
+  $gt?: ComparisonValue<T>;
 
   /**
    * Matches values that are greater than or equal to a specified value.
    * @see https://www.mongodb.com/docs/manual/reference/operator/query/gte/
    */
-  $gte?: T;
+  $gte?: ComparisonValue<T>;
 
   /**
    * Matches values that are less than a specified value.
    * @see https://www.mongodb.com/docs/manual/reference/operator/query/lt/
    */
-  $lt?: T;
+  $lt?: ComparisonValue<T>;
 
   /**
    * Matches values that are less than or equal to a specified value.
    * @see https://www.mongodb.com/docs/manual/reference/operator/query/lte/
    */
-  $lte?: T;
+  $lte?: ComparisonValue<T>;
 
   /**
    * Matches any of the values specified in an array.

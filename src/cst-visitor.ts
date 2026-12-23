@@ -57,7 +57,6 @@ type DateBoundary = "start" | "end";
 interface ValueContext {
   type?: FieldOptions["type"];
   dateBoundary?: DateBoundary;
-  allowRelativeDate?: boolean;
 }
 
 const dateOnlyFormats = [
@@ -174,86 +173,18 @@ function parseDateTimeValue(
   return nativeDate;
 }
 
-function relativeDay(value: string, timezone?: string): string | undefined {
-  const match = calendarOffsetPattern.exec(value);
-  if (!match || !Number.isSafeInteger(Number(match[1]))) {
-    return;
-  }
-  // sv-SE supplies the caller's calendar date as YYYY-MM-DD. Arithmetic
-  // on the UTC calendar keeps host DST changes out of day/month shifts.
-  const today = new Date().toLocaleDateString("sv-SE", { timeZone: timezone });
-  const date = dayjs
-    .utc(today)
-    .add(Number(match[1]), match[2] as "d" | "w" | "M" | "y");
-  if (date.isValid() && date.year() >= 0 && date.year() <= 9999) {
-    return date.format("YYYY-MM-DD");
-  }
-}
-
-function parseCalendarDate(
-  value: string,
-  timezone?: string,
-  allowRelative = false,
-): string | undefined {
-  const text = getUnquotedValue(value).trim();
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) {
-    return allowRelative ? relativeDay(text, timezone) : undefined;
-  }
+function parseCalendarDate(text: string): string | undefined {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return;
   const date = getValidDate(new Date(text));
   return date?.toISOString().startsWith(text) ? text : undefined;
-}
-
-function parseRelativeDate(
-  value: string,
-  timezone?: string,
-  boundary?: DateBoundary,
-): Date | undefined {
-  const day = relativeDay(value, timezone);
-  if (day) {
-    return parseDateOnlyValue(day, "YYYY-MM-DD", timezone, boundary);
-  }
-  const match = timeOffsetPattern.exec(value);
-  if (!match || !Number.isSafeInteger(Number(match[1]))) {
-    return;
-  }
-  const unit = match[2] as "s" | "m" | "h";
-  const date = dayjs.utc().add(Number(match[1]), unit);
-  if (!date.isValid()) {
-    return;
-  }
-  // Elapsed time stays on the timeline, including during a repeated hour.
-  // Only hour boundaries depend on the timezone's minute component.
-  if (unit === "h" && boundary) {
-    const minute = Number(
-      date.toDate().toLocaleTimeString("en-US", {
-        timeZone: timezone,
-        minute: "numeric",
-      }),
-    );
-    const target = boundary === "start" ? 0 : 59;
-    return applyDateBoundary(
-      date.add(target - minute, "minute"),
-      "minute",
-      boundary,
-    ).toDate();
-  }
-  return applyDateBoundary(date, unit, boundary).toDate();
 }
 
 function parseDateTimeSearch(
   value: string,
   timezone?: string,
   boundary?: DateBoundary,
-  allowRelativeDate = false,
 ): Date | undefined {
   const unquotedValue = getUnquotedValue(value).trim();
-
-  if (allowRelativeDate) {
-    const relativeDate = parseRelativeDate(unquotedValue, timezone, boundary);
-    if (typeof relativeDate !== "undefined") {
-      return relativeDate;
-    }
-  }
 
   const dateOnlyFormat = getDateOnlyFormat(unquotedValue);
   if (typeof dateOnlyFormat !== "undefined") {
@@ -692,7 +623,6 @@ export class SearchSyntaxCstVisitor<T>
         ? {
             type: fieldOptions.type,
             dateBoundary: getDateBoundaryForComparison(children),
-            allowRelativeDate: true,
           }
         : fieldOptions?.type,
     );
@@ -742,7 +672,7 @@ export class SearchSyntaxCstVisitor<T>
   ): string | number | boolean | Date | null | undefined {
     // Parser grammar guarantees at least one Value token
     const item = children.Value[0];
-    const { type, dateBoundary, allowRelativeDate } = getValueContext(context);
+    const { type, dateBoundary } = getValueContext(context);
 
     if (item.tokenType.name === "Null") {
       return null;
@@ -761,18 +691,25 @@ export class SearchSyntaxCstVisitor<T>
         case "boolean":
           return item.image === "true";
         case "date":
-          return parseCalendarDate(
-            item.image,
-            this.options?.timezone,
-            allowRelativeDate,
-          );
         case "datetime": {
-          return parseDateTimeSearch(
-            item.image,
-            this.options?.timezone,
-            dateBoundary,
-            allowRelativeDate,
-          );
+          const text = getUnquotedValue(item.image).trim();
+          if (dateBoundary) {
+            const relative =
+              calendarOffsetPattern.exec(text) ??
+              (type === "datetime" ? timeOffsetPattern.exec(text) : null);
+            if (relative) {
+              return Math.abs(Number(relative[1])) <= 2_147_483_647
+                ? text
+                : undefined;
+            }
+          }
+          return type === "date"
+            ? parseCalendarDate(text)
+            : parseDateTimeSearch(
+                item.image,
+                this.options?.timezone,
+                dateBoundary,
+              );
         }
       }
     }
